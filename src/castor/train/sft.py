@@ -159,10 +159,19 @@ def _param_counts(model: Any) -> tuple[int, int]:
 
 
 def _training_args(cfg: SftConfig):
+    """Build TrainingArguments defensively against installs where a kwarg has
+    been renamed or dropped between transformers versions (warmup_ratio vs.
+    nothing, eval_strategy vs. evaluation_strategy, ...). Rather than pin to
+    one version's exact signature, this introspects whatever is actually
+    installed and only passes what it accepts, warning about the rest."""
+    import inspect
+
     from transformers import TrainingArguments
 
     t = cfg.training
-    return TrainingArguments(
+    eval_enabled = cfg.data.val_fraction > 0
+
+    kwargs: dict[str, Any] = dict(
         output_dir=t.output_dir,
         num_train_epochs=t.num_train_epochs,
         per_device_train_batch_size=t.per_device_train_batch_size,
@@ -174,7 +183,6 @@ def _training_args(cfg: SftConfig):
         weight_decay=t.weight_decay,
         max_grad_norm=t.max_grad_norm,
         logging_steps=t.logging_steps,
-        eval_strategy="steps" if cfg.data.val_fraction > 0 else "no",
         eval_steps=t.eval_steps,
         save_steps=t.save_steps,
         save_total_limit=t.save_total_limit,
@@ -188,6 +196,20 @@ def _training_args(cfg: SftConfig):
         hub_private_repo=cfg.hub.private,
         remove_unused_columns=False,
     )
+
+    accepted = set(inspect.signature(TrainingArguments.__init__).parameters)
+    if "eval_strategy" in accepted:
+        kwargs["eval_strategy"] = "steps" if eval_enabled else "no"
+    elif "evaluation_strategy" in accepted:
+        kwargs["evaluation_strategy"] = "steps" if eval_enabled else "no"
+
+    dropped = sorted(k for k in kwargs if k not in accepted)
+    for k in dropped:
+        kwargs.pop(k)
+    if dropped:
+        print(f"warning: this transformers install's TrainingArguments does not "
+              f"accept {dropped} — dropping them and using its defaults instead")
+    return TrainingArguments(**kwargs)
 
 
 def run(cfg: SftConfig, resume_from_checkpoint: str | None = None) -> RunStats:
