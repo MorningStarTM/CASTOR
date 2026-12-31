@@ -21,6 +21,7 @@ dependencies = [
 [project.optional-dependencies]
 train = ["transformers", "peft", "accelerate"]
 dev = ["pytest", "ruff"]
+rag = ["mcp[cli]"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
