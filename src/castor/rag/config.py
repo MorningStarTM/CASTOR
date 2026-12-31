@@ -103,6 +103,24 @@ class DepthTargets:
 @dataclass
 class GenerationConfig:
     max_pairs_per_page: int = 10
+    # The target for a page bundled with others, not a page asked about
+    # alone. Lower than max_pairs_per_page on purpose: a bundle's declared
+    # ceiling is this times however many pages are in it, and that product
+    # must stay inside max_pairs_per_request, so the per-page share has to
+    # be modest for bundling several pages to be possible at all.
+    max_pairs_per_bundled_page: int = 8
+    # Hard ceiling on what any single request declares, bundle or not. Model
+    # replies are capped at a fixed length; a declared ceiling anywhere near
+    # that length risks the reply being cut off mid-object, which is what an
+    # unbounded max_pairs_per_page * page_count used to do to a large bundle.
+    max_pairs_per_request: int = 45
+    # A bundle that comes back having written exactly its declared ceiling
+    # was not thin - it filled the budget it was given, which is the one
+    # observable sign that it wanted to write more than one visit allowed.
+    # It is asked again, as a fresh request over the same pages, up to this
+    # many extra times. Two visits may well repeat a pair; that is what
+    # dedup is for, so repeating is cheaper than leaving content unaskable.
+    max_extra_visits_per_bundle: int = 1
     depth_targets: DepthTargets = field(default_factory=DepthTargets)
 
     def __post_init__(self) -> None:

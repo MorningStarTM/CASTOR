@@ -173,29 +173,43 @@ def banner(cfg) -> None:
 def report_budget(the_plan, cfg, per_day: int) -> None:
     """What the run would cost in requests.
 
-    Generation is one request per page, so it is exact. Verification is one
-    request per chunk of pairs, and how many pairs a page yields is unknown
-    until it has been generated, so that side is a range: one request for a
-    page that filled a single chunk, up to the ceiling for a page that hit
-    max_pairs_per_page.
+    Generation is no longer one request per page: small pages are bundled,
+    so it is one request per page OR per bundle, and a bundle that fills its
+    declared ceiling earns up to max_extra_visits_per_bundle more. Both the
+    generate and verify sides are therefore reported as a range.
     """
+    from castor.rag.augment import Augmented
+    from castor.rag.generate import declared_pairs
+
     verify = cfg.verification.enabled
     gen = the_plan.n_generate
-    chunks = -(-cfg.generation.max_pairs_per_page
-               // max(1, cfg.verification.max_pairs_per_request))
+    bundled = sum(1 for g in the_plan.pending if len(g) > 1)
+    extra_ceiling = bundled * cfg.generation.max_extra_visits_per_bundle
+    gen_ceiling = gen + extra_ceiling
+
+    pair_ceiling = sum(
+        declared_pairs([Augmented(page=p, references="") for p in g], cfg.generation)
+        for g in the_plan.pending
+    ) * (1 + cfg.generation.max_extra_visits_per_bundle if bundled else 1)
+    # How many verify requests a single generate request's full pair budget
+    # needs, at the verifier's own chunk size.
+    verify_chunks = -(-cfg.generation.max_pairs_per_request
+                      // max(1, cfg.verification.max_pairs_per_request))
+
+    print(f"\nrequests   {gen:,} to {gen_ceiling:,} generate "
+          f"({bundled:,} bundles may each take one extra visit)")
     if verify:
-        print(f"\nrequests   {gen:,} generate")
-        print(f"           {gen:,} to {gen * chunks:,} verify, at "
+        print(f"           {gen:,} to {gen_ceiling * verify_chunks:,} verify, at "
               f"{cfg.verification.max_pairs_per_request} pairs per request "
-              f"({chunks} chunks for a full page)")
-        print(f"           {gen * 2:,} to {gen * (1 + chunks):,} total")
-        print(f"days       {gen * 2 / max(1, per_day):.1f} to "
-              f"{gen * (1 + chunks) / max(1, per_day):.1f} at {per_day}/day")
+              f"({verify_chunks} chunks for a full request)")
+        lo, hi = gen * 2, gen_ceiling * (1 + verify_chunks)
+        print(f"           {lo:,} to {hi:,} total")
+        print(f"days       {lo / max(1, per_day):.1f} to {hi / max(1, per_day):.1f} "
+              f"at {per_day}/day")
     else:
-        print(f"\nrequests   {gen:,} generate, no verification")
-        print(f"days       {gen / max(1, per_day):.1f} at {per_day}/day")
-    print(f"ceiling    {len(the_plan.pages) * cfg.generation.max_pairs_per_page:,} pairs "
-          f"({cfg.generation.max_pairs_per_page} x {len(the_plan.pages):,} pages)")
+        print(f"days       {gen / max(1, per_day):.1f} to "
+              f"{gen_ceiling / max(1, per_day):.1f} at {per_day}/day")
+    print(f"ceiling    {pair_ceiling:,} pairs across {len(the_plan.pending):,} requests")
 
 
 def main() -> int:

@@ -70,7 +70,9 @@ def plan(cfg: RagConfig, report: Reporter = print,
     symbol_index = index_stage.build(cfg.index, cfg.source, root)
     report(f"stage 2  {symbol_index.n_symbols:,} symbols indexed")
 
-    groups = pages_stage.bundle(all_pages, cfg.pages)
+    groups = pages_stage.bundle(all_pages, cfg.pages,
+                                per_bundled_page=cfg.generation.max_pairs_per_bundled_page,
+                                pair_cap=cfg.generation.max_pairs_per_request)
     done = done_pages(cfg.output.pages_path, retry_failed)
     pending = [g for g in groups if not all(p.id in done for p in g)]
     if done:
@@ -143,6 +145,13 @@ def run(cfg: RagConfig, templates: dict[str, str], limit: int | None = None,
                  for p in group]
         refs = sorted({r for it in items for r in it.refs})
         head = items[0]
+        # What the generator's own prompt showed, for this exact group. A
+        # bundle's verifier must be built from this, not from head alone:
+        # showing it only the bundle's first page, while judging pairs that
+        # came from its other pages, is what used to fail those pages' rows
+        # almost completely. head.page.id still names the group in logs
+        # below, which only need a short label, not the full evidence.
+        view_id, view_text, view_refs = generate_stage.merged_view(items)
 
         try:
             result = generate_stage.generate(
@@ -158,6 +167,37 @@ def run(cfg: RagConfig, templates: dict[str, str], limit: int | None = None,
             # every remaining page against the same error.
             report(f"\nstopped at {head.page.id}: {exc}")
             break
+
+        # A bundle (not a solo page) that came back having written exactly
+        # its declared ceiling was not thin - it filled the budget it was
+        # given. That is the only observable sign a bundle wanted to write
+        # more than one visit allowed, so it is asked again over the same
+        # pages. A repeated pair is cheap: dedup removes it later. Leaving a
+        # page under-asked because it happened to share a request is not.
+        #
+        # result.parsed is already True on every iteration of this loop -
+        # it is the while condition below - so a spent allowance here always
+        # has a first visit's real pairs to keep; there is no case where
+        # nothing was generated yet. It is folded into the same `spent` flag
+        # the verify step below uses, so one piece of code reports it and
+        # stops the run after this page's rows are written, not before.
+        extra_used = 0
+        spent = ""
+        while (len(group) > 1 and result.parsed
+              and len(result.pairs) >= result.cap
+              and extra_used < cfg.generation.max_extra_visits_per_bundle):
+            try:
+                more = generate_stage.generate(
+                    client, cfg.models.generator, items, cfg.generation, templates)
+            except QuotaExhausted as exc:
+                spent = f"asking {head.page.id} again: {exc}"
+                break
+            except TeacherError:
+                break   # the first visit's pairs still stand; just stop asking
+            extra_used += 1
+            if more.parsed and more.pairs:
+                result.pairs.extend(more.pairs)
+                result.cap = more.cap   # for the next loop check, if any
 
         if not result.parsed:
             failed += 1
@@ -179,21 +219,30 @@ def run(cfg: RagConfig, templates: dict[str, str], limit: int | None = None,
         # A spent allowance here must not discard the pairs: the generator
         # was already paid for them. They are written unchecked and the loop
         # stops, so --reverify can judge them later without regenerating.
-        spent = ""
-        try:
-            verdicts = verify_stage.verify(
-                client, cfg.models.verifier, result.pairs,
-                head.page.id, head.page.text, cfg.verification, templates,
-                head.references)
-        except QuotaExhausted as exc:
-            spent = str(exc)
-            verdicts = []
+        # `spent` may already be set above, if an extra visit for a bundle
+        # was the one that ran out - in that case the allowance is known
+        # gone, so verify is not even attempted over it.
+        def _unchecked_for_spent_allowance() -> list[verify_stage.Verdict]:
+            out = []
             for p in result.pairs:
                 ok, source = verify_stage.span_match(
-                    p.support, head.page.text, head.references, cfg.verification)
-                verdicts.append(verify_stage.Verdict(
+                    p.support, view_text, view_refs, cfg.verification)
+                out.append(verify_stage.Verdict(
                     UNCHECKED, ok, None, None,
                     "daily allowance spent before verification", "", source))
+            return out
+
+        if spent:
+            verdicts = _unchecked_for_spent_allowance()
+        else:
+            try:
+                verdicts = verify_stage.verify(
+                    client, cfg.models.verifier, result.pairs,
+                    view_id, view_text, cfg.verification, templates,
+                    view_refs)
+            except QuotaExhausted as exc:
+                spent = str(exc)
+                verdicts = _unchecked_for_spent_allowance()
 
         rows = [
             _to_row(number + n, raw, verdict, refs,

@@ -1,0 +1,61 @@
+# Phase 3: supervised fine-tuning on the grid2op QA corpus.
+#
+# Nothing in castor.train reads a literal that is not in this file. Changing
+# the base model, the LoRA rank or the schedule is an edit here, never an
+# edit to the code.
+
+model:
+  # A local directory, a Hugging Face Hub id (e.g. "Qwen/Qwen2.5-1.5B"), or a
+  # path to a checkpoint pulled from Kaggle — anything
+  # AutoModelForCausalLM.from_pretrained accepts. Required; --model overrides.
+  path: ""
+  trust_remote_code: false
+  max_seq_length: 2048
+  dtype: "auto"
+  attn_implementation: ""
+
+data:
+  corpus_path: "data/rag/grid2op_qa.jsonl"
+  system_prompt: >-
+    You are CASTOR, a reasoning assistant for the grid2op power-grid
+    simulator. Answer from what the question actually gives you; if you
+    reason step by step, put the reasoning inside <reasoning> tags before
+    the final answer.
+  reasoning_open: "<reasoning>"
+  reasoning_close: "</reasoning>"
+  # Held out from training, not generated separately: a random slice of the
+  # same passing rows, seeded so the split is reproducible.
+  val_fraction: 0.05
+  seed: 0
+
+lora:
+  enabled: true
+  r: 16
+  alpha: 32
+  dropout: 0.05
+  target_modules: []
+
+training:
+  output_dir: "runs/sft"
+  num_train_epochs: 3
+  per_device_train_batch_size: 2
+  per_device_eval_batch_size: 2
+  gradient_accumulation_steps: 8
+  learning_rate: 2.0e-4
+  lr_scheduler_type: "cosine"
+  warmup_ratio: 0.03
+  weight_decay: 0.0
+  max_grad_norm: 1.0
+  logging_steps: 10
+  eval_steps: 50
+  save_steps: 50
+  save_total_limit: 2
+  bf16: true
+  fp16: false
+  gradient_checkpointing: true
+  seed: 0
+
+hub:
+  push_to_hub: false
+  repo_id: ""
+  private: true

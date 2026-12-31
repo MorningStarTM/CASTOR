@@ -20,9 +20,22 @@ pages:
   max_chars: 24000
   min_chars: 120
   # Pages shorter than this share a request with their neighbours. 0 means
-  # strict one page per request, which is the default and the better default.
-  bundle_under: 0
-  bundle_max_chars: 40000
+  # strict one page per request.
+  #
+  # Version 2 of the plan: on a 50-requests-a-day free tier, one page per
+  # request means 212 requests just to WRITE the questions, before a single
+  # one is checked. 57% of pages are under 1,200 characters, so most of that
+  # is a whole request spent on a few sentences.
+  #
+  # bundle_under=16000 catches everything except the handful of genuinely
+  # large classes (the 22-24k char BaseAction-sized pages), which stay one
+  # per request exactly as before - that size is already proven safe. How
+  # many small pages share one request is capped twice over, in
+  # generation.max_pairs_per_bundled_page and max_pairs_per_request below:
+  # bundling only changes how many VISITS it takes to write the same
+  # questions, never how much of a page gets asked about.
+  bundle_under: 16000
+  bundle_max_chars: 60000
   skip_internal: true
   internal_markers:
     - "internal class"
@@ -108,6 +121,23 @@ generation:
   # the whole page. Truncated replies are now salvaged, but staying under the
   # ceiling is better than recovering from it.
   max_pairs_per_page: 25
+  # A page bundled with others asks for less than a page asked about alone -
+  # this, not max_pairs_per_page, is what actually governs how many pages
+  # fit in one bundle: pages.bundle() stops a bundle once
+  # max_pairs_per_bundled_page x page_count would pass max_pairs_per_request.
+  max_pairs_per_bundled_page: 8
+  # Hard ceiling on what any single request declares, bundle or not. At the
+  # measured ~250-400 tokens a written pair costs, 45 pairs is comfortably
+  # inside the generator's 16,384-token reply budget with margin to spare;
+  # the unbounded max_pairs_per_page x page_count this replaces could ask
+  # for over a thousand pairs in a single reply and guarantee it was cut off.
+  max_pairs_per_request: 45
+  # A bundle that writes exactly its declared ceiling filled the budget it
+  # was given - the only visible sign it wanted to write more than one visit
+  # allowed. It is asked again, over the same pages, up to this many extra
+  # times, so a content-rich bundle gets a second visit instead of being
+  # silently capped.
+  max_extra_visits_per_bundle: 1
   # Shares the generator is asked to aim for. Enforced by instruction, not by
   # construction, so the realised mix is reported rather than assumed.
   depth_targets:

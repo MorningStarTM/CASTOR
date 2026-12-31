@@ -169,15 +169,32 @@ def build(cfg: PagesConfig, source_cfg: SourceConfig) -> list[Page]:
     return pages
 
 
-def bundle(pages: list[Page], cfg: PagesConfig) -> list[list[Page]]:
+def bundle(pages: list[Page], cfg: PagesConfig,
+          per_bundled_page: int | None = None, pair_cap: int | None = None,
+          ) -> list[list[Page]]:
     """Group pages into requests.
 
-    bundle_under = 0 means one page per request, which is the default and the
-    better default. Above zero, pages below that size share a request: the
-    median page is under a thousand characters, and spending a whole request
-    from a capped daily allowance on four sentences is waste. The trade is
-    attention, not correctness, so raise the threshold only as far as the
-    allowance forces.
+    bundle_under = 0 means one page per request. Above zero, pages below that
+    size share a request: the median page is under a thousand characters, and
+    spending a whole request from a capped daily allowance on four sentences
+    is waste.
+
+    A bundle stops growing at whichever limit it reaches first: the character
+    budget (bundle_max_chars), or the pair budget. The pair budget exists
+    because a bundle's declared ceiling - what the prompt tells the model to
+    aim for - is per_bundled_page times however many pages are in it. Without
+    a second limit, a character budget generous enough to be worth using
+    (tens of thousands of characters, since these pages are small) can still
+    gather dozens of pages, and a request declaring forty pages' worth of
+    pairs overruns the reply length long before the character budget does.
+    Capping only by characters traded one failure mode (a whole request per
+    sentence) for a worse one (a reply cut off mid-object); this is why a
+    bundle is sized by both.
+
+    per_bundled_page and pair_cap are read from GenerationConfig by the
+    caller rather than imported here, so this module does not need to know
+    about the generation stage to group pages for it. Omitting either keeps
+    the old character-only behaviour.
     """
     if cfg.bundle_under <= 0:
         return [[page] for page in pages]
@@ -185,15 +202,20 @@ def bundle(pages: list[Page], cfg: PagesConfig) -> list[list[Page]]:
     groups: list[list[Page]] = []
     current: list[Page] = []
     current_chars = 0
+    current_pairs = 0
     for page in pages:
         if page.chars >= cfg.bundle_under:
             groups.append([page])
             continue
-        if current and current_chars + page.chars > cfg.bundle_max_chars:
+        over_chars = current and current_chars + page.chars > cfg.bundle_max_chars
+        over_pairs = (current and pair_cap is not None and per_bundled_page is not None
+                     and current_pairs + per_bundled_page > pair_cap)
+        if over_chars or over_pairs:
             groups.append(current)
-            current, current_chars = [], 0
+            current, current_chars, current_pairs = [], 0, 0
         current.append(page)
         current_chars += page.chars
+        current_pairs += per_bundled_page or 0
     if current:
         groups.append(current)
     return groups
