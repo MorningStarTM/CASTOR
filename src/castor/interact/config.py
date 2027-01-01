@@ -93,8 +93,12 @@ class InteractConfig:
                              "(only needed for a real run, not --dry-run)")
         if self.menu.size < 1:
             warnings.append("menu.size must be at least 1 (do-nothing alone)")
-        if self.env.n_episodes < 1:
-            warnings.append("env.n_episodes must be at least 1")
+        if self.env.start_chronic < 0:
+            warnings.append("env.start_chronic must be at least 0")
+        if self.env.end_chronic is not None and self.env.end_chronic <= self.env.start_chronic:
+            warnings.append("env.end_chronic must be greater than env.start_chronic")
+        if self.env.max_steps_per_episode is not None and self.env.max_steps_per_episode < 1:
+            warnings.append("env.max_steps_per_episode must be at least 1 when set")
         return warnings
 
 
