@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .chat_template import render_chat
 from .config import LoraConfig, ModelConfig, SftConfig
 from .dataset import SftExample, load_examples, split_examples
 
@@ -30,25 +31,6 @@ class RunStats:
     n_dropped_too_long: int
     trainable_params: int
     total_params: int
-
-
-def _render_chat(tokenizer: Any, messages: list[dict[str, str]], add_generation_prompt: bool) -> str:
-    """Chat template if the tokenizer has one, a plain fallback otherwise.
-
-    The fallback's add_generation_prompt output must be a literal prefix of
-    its own non-prompt rendering (header, then content) so that tokenizing
-    the two separately and using the prompt's token count as the label-mask
-    boundary is valid. The same property holds for most HF chat templates,
-    which is why this trick is standard for Trainer-based SFT rather than
-    something only trl's formatter can do.
-    """
-    if getattr(tokenizer, "chat_template", None):
-        return tokenizer.apply_chat_template(
-            messages, tokenize=False, add_generation_prompt=add_generation_prompt)
-    parts = [f"<|{m['role']}|>\n{m['content']}\n" for m in messages]
-    if add_generation_prompt:
-        parts.append("<|assistant|>\n")
-    return "".join(parts)
 
 
 def tokenize_examples(
@@ -64,8 +46,8 @@ def tokenize_examples(
     n_dropped = 0
     eos_id = tokenizer.eos_token_id
     for example in examples:
-        full_text = _render_chat(tokenizer, example.messages, add_generation_prompt=False)
-        prompt_text = _render_chat(tokenizer, example.messages[:-1], add_generation_prompt=True)
+        full_text = render_chat(tokenizer, example.messages, add_generation_prompt=False)
+        prompt_text = render_chat(tokenizer, example.messages[:-1], add_generation_prompt=True)
         full_ids = tokenizer(full_text, add_special_tokens=False)["input_ids"]
         prompt_ids = tokenizer(prompt_text, add_special_tokens=False)["input_ids"]
         if eos_id is not None and (not full_ids or full_ids[-1] != eos_id):

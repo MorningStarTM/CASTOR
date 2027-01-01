@@ -19,17 +19,31 @@ from .config import DataConfig
 @dataclass
 class SftExample:
     page: str
+    question: str
+    answer: str
+    reasoning: str
+    reasoning_depth: int
+    grounding: str
     messages: list[dict[str, str]]
 
 
 def load_examples(cfg: DataConfig) -> list[SftExample]:
-    """Passing rows from corpus_path, as chat examples. Order as read."""
+    """Passing rows from corpus_path, as chat examples. Order as read.
+
+    Carries the row's own question/answer/reasoning/depth/grounding
+    alongside the rendered messages: training only needs messages, but eval
+    needs the rest to score a generation against the gold answer and to
+    break results out by depth and grounding.
+    """
     examples: list[SftExample] = []
     for row in read_rows(cfg.corpus_path):
         if not row.passed:
             continue
         chat = row.as_chat(cfg.system_prompt, cfg.reasoning_open, cfg.reasoning_close)
-        examples.append(SftExample(page=row.page, messages=chat["messages"]))
+        examples.append(SftExample(
+            page=row.page, question=row.question, answer=row.answer,
+            reasoning=row.reasoning, reasoning_depth=row.reasoning_depth,
+            grounding=row.grounding, messages=chat["messages"]))
     return examples
 
 

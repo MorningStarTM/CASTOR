@@ -1,0 +1,42 @@
+# Model-in-the-loop grid2op rollouts: the SFT model picks a menu action each
+# step, the episode plays out, and every step is logged with enough state to
+# later let an LLM reason about why an action helped or hurt.
+#
+# Nothing in castor.interact reads a literal that is not in this file.
+
+env:
+  name: "l2rpn_wcci_2020"
+  test: false
+  seed: 0
+  # null end_chronic covers every chronic the environment has; null
+  # max_steps_per_episode runs each chronic for its own full duration.
+  start_chronic: 0
+  end_chronic: null
+  max_steps_per_episode: null
+
+menu:
+  size: 6
+  include_topology_set: true
+  include_line_set: true
+  max_pool_size: 300
+  seed: 0
+
+model:
+  path: ""
+  adapter_path: ""
+  trust_remote_code: false
+  system_prompt: >-
+    You control substation topology in a power grid to prevent overloads
+    and cascading failures. You are shown the current grid state and a
+    numbered menu of candidate actions. Think inside <reasoning> tags about
+    which action best reduces overload risk, then end your reply with
+    exactly one line: ACTION: <index>.
+  reasoning_open: "<reasoning>"
+  reasoning_close: "</reasoning>"
+  max_new_tokens: 300
+  do_sample: false
+  temperature: 0.7
+
+output:
+  dir: "data/interact"
+  steps_file: "steps.jsonl"
